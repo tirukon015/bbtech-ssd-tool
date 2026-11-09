@@ -206,6 +206,32 @@ namespace BBTechSSDTool.Services.Native
         public enum FMIFS_CALLBACK_COMMAND
         {
             PROGRESS = 0,
+            DONEWITHSTRUCTURE = 1,
+            INSUFFICIENTRIGHTS = 2,
+            WRITEPROTECTED = 3,
+            STRUCTUREPROGRESS = 4,
+            CLUSTERSIZESTOOSMALL = 5,
+            CLUSTERSIZETOOBIG = 6,
+            VOLUMEINUSE = 7,
+            VALUENOTSUPPORTED = 8,
+            VOLUMEISDIRTY = 9,
+            DONE = 10,
+            BADBLOCKS = 11
+        }
 
+        public delegate bool FormatExCallback(
+            FMIFS_CALLBACK_COMMAND command,
+            uint subAction,
+            IntPtr actionInfo);
+
+        [DllImport("fmifs.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern void FormatEx(
+            string driveRoot,
+            uint mediaFlag,
+            string format,
+            string label,
+            bool quickFormat,
+            uint clusterSize,
+            FormatExCallback callback);
     }
 }
