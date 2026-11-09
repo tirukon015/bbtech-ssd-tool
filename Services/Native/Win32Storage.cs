@@ -142,6 +142,70 @@ namespace BBTechSSDTool.Services.Native
             public byte[] Data;
         }
 
+        // ATA SMART structs
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct GETVERSIONINPARAMS
+        {
+            public byte bVersion;
+            public byte bRevision;
+            public byte bReserved;
+            public byte bIDEDeviceMap;
+            public uint fCapabilities;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)]
+            public uint[] dwReserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct IDEREGS
+        {
+            public byte bFeaturesReg;
+            public byte bSectorCountReg;
+            public byte bSectorNumberReg;
+            public byte bCylLowReg;
+            public byte bCylHighReg;
+            public byte bDriveHeadReg;
+            public byte bCommandReg;
+            public byte bReserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct SENDCMDINPARAMS
+        {
+            public uint cBufferSize;
+            public IDEREGS irDriveRegs;
+            public byte bDriveNumber;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+            public byte[] bReserved;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)]
+            public uint[] dwReserved;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 1)]
+            public byte[] bBuffer;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct DRIVERSTATUS
+        {
+            public byte bDriverError;
+            public byte bIDEError;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)]
+            public byte[] bReserved;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 2)]
+            public uint[] dwReserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct SENDCMDOUTPARAMS
+        {
+            public uint cBufferSize;
+            public DRIVERSTATUS DriverStatus;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 512)]
+            public byte[] bBuffer;
+        }
+
+        // fmifs.dll FormatEx delegate
+        public enum FMIFS_CALLBACK_COMMAND
+        {
+            PROGRESS = 0,
 
     }
 }
