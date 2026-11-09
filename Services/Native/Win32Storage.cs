@@ -88,6 +88,60 @@ namespace BBTechSSDTool.Services.Native
             out uint lpBytesReturned,
             IntPtr lpOverlapped);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct STORAGE_PROPERTY_QUERY
+        {
+            public uint PropertyId;
+            public uint QueryType;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 1)]
+            public byte[] AdditionalParameters;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct STORAGE_DEVICE_DESCRIPTOR
+        {
+            public uint Version;
+            public uint Size;
+            public byte DeviceType;
+            public byte DeviceTypeModifier;
+            public byte RemovableMedia;
+            public byte CommandQueueing;
+            public uint VendorIdOffset;
+            public uint ProductIdOffset;
+            public uint ProductRevisionOffset;
+            public uint SerialNumberOffset;
+            public int BusType;
+            public uint RawPropertiesLength;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DEVICE_SEEK_PENALTY_DESCRIPTOR
+        {
+            public uint Version;
+            public uint Size;
+            [MarshalAs(UnmanagedType.I1)]
+            public bool IncursSeekPenalty;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISK_GEOMETRY
+        {
+            public long Cylinders;
+            public int MediaType;
+            public uint TracksPerCylinder;
+            public uint SectorsPerTrack;
+            public uint BytesPerSector;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DISK_GEOMETRY_EX
+        {
+            public DISK_GEOMETRY Geometry;
+            public long DiskSize;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 1)]
+            public byte[] Data;
+        }
+
 
     }
 }
