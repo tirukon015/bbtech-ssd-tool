@@ -256,5 +256,64 @@ namespace BBTechSSDTool.Services
             return drive;
         }
 
+        private int DetectSystemDiskNumber()
+        {
+            try
+            {
+                // Query which disk has the system partition
+                using var searcher = new ManagementObjectSearcher(
+                    "SELECT DiskIndex FROM Win32_DiskPartition WHERE IsDisk=TRUE");
+                // Or query logical disk C:
+                using var partSearcher = new ManagementObjectSearcher(
+                    $"ASSOCIATORS OF {{Win32_LogicalDisk.DeviceID='{_systemDriveLetter}'}} WHERE AssocClass=Win32_LogicalDiskToPartition");
+
+                foreach (ManagementObject part in partSearcher.Get())
+                {
+                    var diskIndex = part["DiskIndex"];
+                    if (diskIndex != null)
+                        return Convert.ToInt32(diskIndex);
+                }
+            }
+            catch
+            {
+                // Default to Disk 0 if query fails
+            }
+            return 0;
+        }
+
+        private Dictionary<uint, List<string>> GetDiskToVolumesMapping()
+        {
+            var map = new Dictionary<uint, List<string>>();
+            try
+            {
+                using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_DiskPartition");
+                foreach (ManagementObject partition in searcher.Get())
+                {
+                    uint diskIndex = Convert.ToUInt32(partition["DiskIndex"]);
+                    string deviceId = partition["DeviceID"]?.ToString() ?? "";
+
+                    using var logSearcher = new ManagementObjectSearcher(
+                        $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{deviceId}'}} WHERE AssocClass=Win32_LogicalDiskToPartition");
+
+                    foreach (ManagementObject logDisk in logSearcher.Get())
+                    {
+                        string driveLetter = logDisk["DeviceID"]?.ToString() ?? "";
+                        if (!string.IsNullOrEmpty(driveLetter))
+                        {
+                            if (!map.ContainsKey(diskIndex))
+                                map[diskIndex] = new List<string>();
+                            if (!map[diskIndex].Contains(driveLetter))
+                                map[diskIndex].Add(driveLetter);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore WMI mapping errors
+            }
+            return map;
+        }
+
     }
 }
