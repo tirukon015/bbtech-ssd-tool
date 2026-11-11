@@ -218,6 +218,297 @@ namespace BBTechSSDTool.Services
         }
         #endregion
 
+        #region ATA SMART Queries
+        private bool TryQueryAtaSmart(PhysicalDriveInfo drive)
+        {
+            string diskPath = $@"\\.\PhysicalDrive{drive.DiskNumber}";
+            using SafeFileHandle hDisk = Win32Storage.CreateFile(
+                diskPath,
+                Win32Storage.GENERIC_READ | Win32Storage.GENERIC_WRITE,
+                Win32Storage.FILE_SHARE_READ | Win32Storage.FILE_SHARE_WRITE,
+                IntPtr.Zero,
+                Win32Storage.OPEN_EXISTING,
+                0,
+                IntPtr.Zero);
+
+            if (hDisk.IsInvalid)
+                return false;
+
+            // SMART_RCV_DRIVE_DATA
+            var sendCmd = new Win32Storage.SENDCMDINPARAMS
+            {
+                cBufferSize = 512,
+                bDriveNumber = (byte)drive.DiskNumber,
+                irDriveRegs = new Win32Storage.IDEREGS
+                {
+                    bFeaturesReg = 0xD0, // SMART READ DATA
+                    bSectorCountReg = 1,
+                    bSectorNumberReg = 1,
+                    bCylLowReg = 0x4F,
+                    bCylHighReg = 0xC2,
+                    bDriveHeadReg = 0xA0,
+                    bCommandReg = 0xB0 // SMART
+                }
+            };
+
+            int inSize = Marshal.SizeOf(sendCmd);
+            int outSize = Marshal.SizeOf(typeof(Win32Storage.SENDCMDOUTPARAMS));
+
+            IntPtr pIn = Marshal.AllocHGlobal(inSize);
+            IntPtr pOut = Marshal.AllocHGlobal(outSize);
+            Marshal.StructureToPtr(sendCmd, pIn, false);
+
+            uint returned = 0;
+            bool ok = Win32Storage.DeviceIoControl(
+                hDisk,
+                Win32Storage.SMART_RCV_DRIVE_DATA,
+                pIn,
+                (uint)inSize,
+                pOut,
+                (uint)outSize,
+                out returned,
+                IntPtr.Zero);
+
+            if (ok && returned >= 512)
+            {
+                byte[] rawBuf = new byte[512];
+                // OutParams: cBufferSize (4) + DRIVERSTATUS (12) = 16 bytes header
+                Marshal.Copy(new IntPtr(pOut.ToInt64() + 16), rawBuf, 0, 512);
+                ParseAtaSmartBuffer(drive, rawBuf);
+            }
+
+            Marshal.FreeHGlobal(pIn);
+            Marshal.FreeHGlobal(pOut);
+            return ok;
+        }
+
+        private void ParseAtaSmartBuffer(PhysicalDriveInfo drive, byte[] data)
+        {
+            drive.SmartAttributes.Clear();
+
+            int? temp = null;
+            ulong? pOH = null;
+            ulong? powerCycles = null;
+            int? remainingLife = null;
+            ulong reallocated = 0;
+            ulong pending = 0;
+            ulong uncorrectable = 0;
+            ulong writesLba = 0;
+            ulong readsLba = 0;
+
+            // 30 attributes of 12 bytes each, starting at offset 2
+            for (int i = 0; i < 30; i++)
+            {
+                int offset = 2 + (i * 12);
+                if (offset + 12 > data.Length) break;
+
+                byte attrId = data[offset];
+                if (attrId == 0) continue;
+
+                int current = data[offset + 3];
+                int worst = data[offset + 4];
+                ulong raw = 0;
+                for (int b = 0; b < 6; b++)
+                {
+                    raw |= ((ulong)data[offset + 5 + b]) << (b * 8);
+                }
+
+                string name = SmartAttribute.GetAttributeName(attrId);
+                string status = "PASS";
+
+                // Evaluate critical SMART metrics
+                switch (attrId)
+                {
+                    case 0x05: // Reallocated Sectors
+                        reallocated = raw;
+                        if (raw > 50) status = "FAIL";
+                        else if (raw > 0) status = "WARN";
+                        break;
+                    case 0x09: // Power-On Hours
+                        pOH = raw;
+                        break;
+                    case 0x0C: // Power Cycles
+                        powerCycles = raw;
+                        break;
+                    case 0xC2: // Temperature
+                    case 0xBE: // Airflow Temp
+                        byte tVal = data[offset + 5];
+                        if (tVal > 0 && tVal < 100) temp = tVal;
+                        break;
+                    case 0xC5: // Current Pending Sectors
+                        pending = raw;
+                        if (raw > 0) status = "WARN";
+                        break;
+                    case 0xC6: // Offline Uncorrectable
+                        uncorrectable = raw;
+                        if (raw > 0) status = "FAIL";
+                        break;
+                    case 0xE7: // SSD Life Remaining
+                    case 0xB4: // Remaining spare
+                    case 0xE9: // Media Wearout
+                        if (current > 0 && current <= 100)
+                            remainingLife = current;
+                        break;
+                    case 0xF1: // Host Writes
+                        writesLba = raw;
+                        break;
+                    case 0xF2: // Host Reads
+                        readsLba = raw;
+                        break;
+                }
+
+                drive.SmartAttributes.Add(new SmartAttribute
+                {
+                    Id = attrId,
+                    Name = name,
+                    Current = current,
+                    Worst = worst,
+                    RawValue = raw,
+                    RawDisplay = $"{raw:N0}",
+                    Status = status
+                });
+            }
+
+            drive.TemperatureCelsius = temp;
+            drive.PowerOnHours = pOH;
+            drive.PowerCycles = powerCycles;
+            drive.UncorrectableErrors = uncorrectable;
+
+            if (writesLba > 0)
+            {
+                // Typically LBA units are 512 bytes or 32MB depending on vendor
+                double gb = (writesLba * 512.0) / 1e9;
+                drive.TotalHostWrites = gb >= 1000 ? $"{(gb / 1000.0):F1} TB" : $"{gb:F1} GB";
+            }
+            if (readsLba > 0)
+            {
+                double gb = (readsLba * 512.0) / 1e9;
+                drive.TotalHostReads = gb >= 1000 ? $"{(gb / 1000.0):F1} TB" : $"{gb:F1} GB";
+            }
+
+            if (remainingLife.HasValue)
+            {
+                drive.HealthPercentage = remainingLife.Value;
+                drive.PercentageUsed = 100 - remainingLife.Value;
+            }
+            else
+            {
+                drive.HealthPercentage = 100;
+            }
+
+            if (uncorrectable > 0 || reallocated > 100 || (drive.HealthPercentage.HasValue && drive.HealthPercentage.Value < 20))
+                drive.HealthStatus = HealthStatus.Critical;
+            else if (pending > 0 || reallocated > 0 || (drive.HealthPercentage.HasValue && drive.HealthPercentage.Value < 80))
+                drive.HealthStatus = HealthStatus.Warning;
+            else
+                drive.HealthStatus = HealthStatus.Good;
+        }
+        #endregion
+
+        #region SCSI SAT Passthrough (USB Enclosures)
+        private bool TryQueryScsiSatSmart(PhysicalDriveInfo drive)
+        {
+            if (drive.BusType != DriveBusType.Usb) return false;
+
+            string diskPath = $@"\\.\PhysicalDrive{drive.DiskNumber}";
+            using SafeFileHandle hDisk = Win32Storage.CreateFile(
+                diskPath,
+                Win32Storage.GENERIC_READ | Win32Storage.GENERIC_WRITE,
+                Win32Storage.FILE_SHARE_READ | Win32Storage.FILE_SHARE_WRITE,
+                IntPtr.Zero,
+                Win32Storage.OPEN_EXISTING,
+                0,
+                IntPtr.Zero);
+
+            if (hDisk.IsInvalid) return false;
+
+            // SAT ATA PASS-THROUGH (16) command (SCSI opcode 0x85)
+            // Header: SCSI_PASS_THROUGH_WITH_BUFFERS
+            // Many USB SATA bridges (e.g. ASMedia ASM1153E, JMicron JMS578, Realtek RTL9210) accept ATA-16
+            const int SCSI_IOCTL_DATA_IN = 1;
+            int sptSize = 48; // sizeof(SCSI_PASS_THROUGH)
+            int totalBufSize = sptSize + 512;
+            byte[] buf = new byte[totalBufSize];
+
+            // Length (USHORT)
+            BitConverter.GetBytes((ushort)sptSize).CopyTo(buf, 0);
+            // CdbLength = 16
+            buf[3] = 16;
+            // DataIn = SCSI_IOCTL_DATA_IN
+            buf[4] = SCSI_IOCTL_DATA_IN;
+            // DataTransferLength = 512
+            BitConverter.GetBytes(512).CopyTo(buf, 6);
+            // TimeOutValue = 3 seconds
+            BitConverter.GetBytes(3).CopyTo(buf, 10);
+            // DataBufferOffset = sptSize
+            BitConverter.GetBytes(sptSize).CopyTo(buf, 14);
+
+            // CDB bytes (offset 32)
+            // 0: Opcode 0x85 (ATA PASS-THROUGH 16)
+            buf[32] = 0x85;
+            // 1: Multiple = 0, Protocol = 4 (PIO Data-In)
+            buf[33] = 4 << 1;
+            // 2: T_DIR = 1 (Data-In), BYTE_BLOCK = 1, T_LENGTH = 2 (Length in Sector Count)
+            buf[34] = 0x2E;
+            // 3: Features (15:8) = 0
+            buf[35] = 0x00;
+            // 4: Features (7:0) = 0xD0 (SMART READ DATA)
+            buf[36] = 0xD0;
+            // 5: Sector Count (15:8) = 0
+            buf[37] = 0x00;
+            // 6: Sector Count (7:0) = 1
+            buf[38] = 0x01;
+            // 7: LBA Low (15:8) = 0
+            buf[39] = 0x00;
+            // 8: LBA Low (7:0) = 0
+            buf[40] = 0x00;
+            // 9: LBA Mid (15:8) = 0
+            buf[41] = 0x00;
+            // 10: LBA Mid (7:0) = 0x4F
+            buf[42] = 0x4F;
+            // 11: LBA High (15:8) = 0
+            buf[43] = 0x00;
+            // 12: LBA High (7:0) = 0xC2
+            buf[44] = 0xC2;
+            // 13: Device = 0
+            buf[45] = 0x00;
+            // 14: Command = 0xB0 (SMART)
+            buf[46] = 0xB0;
+            // 15: Control = 0
+            buf[47] = 0x00;
+
+            GCHandle handle = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            IntPtr pBuf = handle.AddrOfPinnedObject();
+            uint returned = 0;
+
+            bool ok = Win32Storage.DeviceIoControl(
+                hDisk,
+                Win32Storage.IOCTL_SCSI_PASS_THROUGH,
+                pBuf,
+                (uint)totalBufSize,
+                pBuf,
+                (uint)totalBufSize,
+                out returned,
+                IntPtr.Zero);
+
+            handle.Free();
+
+            if (ok)
+            {
+                byte scsiStatus = buf[2];
+                if (scsiStatus == 0) // GOOD
+                {
+                    byte[] data = new byte[512];
+                    Array.Copy(buf, sptSize, data, 0, 512);
+                    ParseAtaSmartBuffer(drive, data);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        #endregion
+
 
                 private void PopulateVerifiedDeviceHealth(PhysicalDriveInfo drive)
         {
