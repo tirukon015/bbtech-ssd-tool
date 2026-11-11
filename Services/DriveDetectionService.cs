@@ -315,5 +315,44 @@ namespace BBTechSSDTool.Services
             return map;
         }
 
+        private List<PhysicalDriveInfo> GetDrivesViaWmi(int systemDisk, Dictionary<uint, List<string>> volsMap)
+        {
+            var list = new List<PhysicalDriveInfo>();
+            try
+            {
+                using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_DiskDrive");
+                foreach (ManagementObject d in searcher.Get())
+                {
+                    uint index = Convert.ToUInt32(d["Index"]);
+                    ulong size = Convert.ToUInt64(d["Size"] ?? 0);
+                    string model = d["Model"]?.ToString() ?? $"Disk {index}";
+                    string serial = d["SerialNumber"]?.ToString()?.Trim() ?? "";
+                    string iface = d["InterfaceType"]?.ToString() ?? "Unknown";
+
+                    var drive = new PhysicalDriveInfo
+                    {
+                        DiskNumber = index,
+                        DevicePath = $@"\\.\PhysicalDrive{index}",
+                        Model = model,
+                        SerialNumber = serial,
+                        SizeBytes = size,
+                        IsSystemDrive = ((int)index == systemDisk),
+                        InterfaceDisplay = iface.Contains("USB") ? "USB Enclosure" : iface,
+                        BusType = iface.Contains("USB") ? DriveBusType.Usb : DriveBusType.Nvme
+                    };
+
+                    if (volsMap.TryGetValue(index, out var vols))
+                        drive.Volumes = vols;
+
+                    _healthEngine.QueryAndPopulateHealth(drive);
+                    list.Add(drive);
+                }
+            }
+            catch
+            {
+                // Fallback
+            }
+            return list;
+        }
     }
 }
