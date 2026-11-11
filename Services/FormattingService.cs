@@ -137,6 +137,74 @@ namespace BBTechSSDTool.Services
             return output.Trim();
         }
 
+        private void ExecuteFormat(
+            string driveLetter,
+            uint diskNumber,
+            FormatParameters parameters,
+            IProgress<(int percent, string message)> progress,
+            CancellationToken token)
+        {
+            string fsStr = parameters.FileSystem.ToString().ToUpperInvariant();
+            string label = string.IsNullOrWhiteSpace(parameters.VolumeLabel) ? "BBTECH-SSD" : parameters.VolumeLabel.Trim();
+            bool quick = parameters.QuickFormat;
+            uint cluster = parameters.ClusterSize;
 
+            if (!string.IsNullOrEmpty(driveLetter))
+            {
+                // Format using Windows Storage Cmdlet with progress
+                progress.Report((65, $"Applying filesystem {fsStr} with cluster size {cluster} bytes..."));
+                string quickFlag = quick ? "-Full:$false" : "-Full:$true";
+                string clusterParam = cluster > 0 ? $"-AllocationUnitSize {cluster}" : "";
+                string cleanLetter = driveLetter.TrimEnd('\\', ':');
+
+                string script = $@"
+                    Format-Volume -DriveLetter '{cleanLetter}' -FileSystem {fsStr} -NewFileSystemLabel '{label}' {clusterParam} {quickFlag} -Confirm:$false -ErrorAction Stop
+                ";
+                RunPowerShell(script);
+                progress.Report((80, "Filesystem structure written and mounted."));
+            }
+            else
+            {
+                // Fallback: Format directly via disk index
+                string script = $@"
+                    `$part = Get-Partition -DiskNumber {diskNumber} | Select-Object -First 1
+                    if (`$part) {{
+                        `$vol = `$part | Get-Volume
+                        if (`$vol) {{
+                            Format-Volume -ObjectId `$vol.ObjectId -FileSystem {fsStr} -NewFileSystemLabel '{label}' -Confirm:$false -ErrorAction Stop
+                        }}
+                    }}
+                ";
+                RunPowerShell(script);
+            }
+        }
+
+
+        private string RunPowerShell(string script)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{script}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc == null) throw new InvalidOperationException("Failed to spawn PowerShell storage engine.");
+
+            string output = proc.StandardOutput.ReadToEnd();
+            string error = proc.StandardError.ReadToEnd();
+            proc.WaitForExit();
+
+            if (proc.ExitCode != 0 && !string.IsNullOrWhiteSpace(error))
+            {
+                throw new InvalidOperationException($"Storage engine error: {error.Trim()}");
+            }
+
+            return output;
+        }
     }
 }
