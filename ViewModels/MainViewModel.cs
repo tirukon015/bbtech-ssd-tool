@@ -85,6 +85,49 @@ namespace BBTechSSDTool.ViewModels
         public bool IsElevated => App.IsAdmin;
 
 
+        private PhysicalDriveInfo? _quickFormatTargetDrive;
+        public PhysicalDriveInfo? QuickFormatTargetDrive
+        {
+            get => _quickFormatTargetDrive;
+            set => SetProperty(ref _quickFormatTargetDrive, value);
+        }
+
+        private bool _isQuickFormatConfirmationOpen;
+        public bool IsQuickFormatConfirmationOpen
+        {
+            get => _isQuickFormatConfirmationOpen;
+            set => SetProperty(ref _isQuickFormatConfirmationOpen, value);
+        }
+
+        private bool _isQuickFormatting;
+        public bool IsQuickFormatting
+        {
+            get => _isQuickFormatting;
+            set => SetProperty(ref _isQuickFormatting, value);
+        }
+
+        private string _quickFormatStatus = "Ready";
+        public string QuickFormatStatus
+        {
+            get => _quickFormatStatus;
+            set => SetProperty(ref _quickFormatStatus, value);
+        }
+
+        private int _quickFormatProgress;
+        public int QuickFormatProgress
+        {
+            get => _quickFormatProgress;
+            set => SetProperty(ref _quickFormatProgress, value);
+        }
+
+        private string _quickFormatElapsed = "00:00:00";
+        public string QuickFormatElapsed
+        {
+            get => _quickFormatElapsed;
+            set => SetProperty(ref _quickFormatElapsed, value);
+        }
+        #endregion
+
         // Commands
         public ICommand RefreshDrivesCommand { get; }
         public ICommand ElevateCommand { get; }
@@ -92,6 +135,11 @@ namespace BBTechSSDTool.ViewModels
         public ICommand OpenHealthDetailsCommand { get; }
         public ICommand BackToDashboardCommand { get; }
         public ICommand ToggleSettingsCommand { get; }
+
+        // Quick Format Commands
+        public ICommand RequestQuickFormatCommand { get; }
+        public ICommand ConfirmQuickFormatCommand { get; }
+        public ICommand CancelQuickFormatCommand { get; }
 
 
         public MainViewModel(DriveDetectionService driveDetectionService, FormattingService formattingService)
@@ -171,6 +219,57 @@ namespace BBTechSSDTool.ViewModels
             }
         }
 
+        public async Task ExecuteQuickFormatAsync()
+        {
+            if (QuickFormatTargetDrive == null || QuickFormatTargetDrive.IsSystemDrive)
+                return;
+
+            IsQuickFormatting = true;
+            QuickFormatProgress = 0;
+            QuickFormatStatus = "Starting quick format...";
+            _quickFormatStartTime = DateTime.Now;
+            _quickFormatTimer.Start();
+
+            _quickFormatCts = new CancellationTokenSource();
+
+            var parameters = new FormatParameters
+            {
+                DiskNumber = QuickFormatTargetDrive.DiskNumber,
+                TargetDriveModel = QuickFormatTargetDrive.Model,
+                TargetSerialNumber = QuickFormatTargetDrive.SerialNumber,
+                PartitionScheme = DefaultQuickPartitionScheme,
+                TargetSystem = DefaultQuickPartitionScheme == PartitionScheme.GPT ? TargetSystem.UEFI : TargetSystem.BIOS,
+                FileSystem = DefaultQuickFileSystem,
+                ClusterSize = 4096,
+                VolumeLabel = DefaultQuickVolumeLabel,
+                QuickFormat = true,
+                CheckBadBlocks = false
+            };
+
+            var progress = new Progress<(int percent, string message)>(report =>
+            {
+                QuickFormatProgress = report.percent;
+                QuickFormatStatus = report.message;
+            });
+
+            bool success = await _formattingService.FormatDriveAsync(QuickFormatTargetDrive, parameters, progress, _quickFormatCts.Token);
+
+            _quickFormatTimer.Stop();
+            IsQuickFormatting = false;
+
+            if (success)
+            {
+                QuickFormatStatus = "Format Complete! Disk is ready.";
+                await Task.Delay(1500);
+                IsQuickFormatConfirmationOpen = false;
+                QuickFormatTargetDrive = null;
+                await ScanDrivesAsync();
+            }
+            else
+            {
+                QuickFormatStatus = "Format encountered an issue.";
+            }
+        }
 
         public void NavigateToFormat(PhysicalDriveInfo drive)
         {
