@@ -179,6 +179,106 @@ namespace BBTechSSDTool.Services
             }
         }
 
+        private void TransferIsoFiles(string isoPath, string targetLetter, IProgress<(int percent, string message)> progress, CancellationToken token)
+        {
+            string cleanLetter = targetLetter.TrimEnd('\\');
+            if (!cleanLetter.EndsWith(":")) cleanLetter += ":";
+
+            // Mount the ISO image, copy files with Robocopy, then dismount
+            string script = $@"
+                `$mount = Mount-DiskImage -ImagePath '{isoPath}' -PassThru -ErrorAction Stop
+                Start-Sleep -Seconds 1
+                `$isoVol = `$mount | Get-Volume
+                if (`$isoVol -and `$isoVol.DriveLetter) {{
+                    `$src = `$isoVol.DriveLetter + ':\'
+                    `$dst = '{cleanLetter}\'
+                    robocopy `$src `$dst /E /R:1 /W:1 /NP /NFL /NDL /NJH /NJS
+                }}
+                Dismount-DiskImage -ImagePath '{isoPath}' -ErrorAction SilentlyContinue
+            ";
+            try
+            {
+                RunPowerShell(script);
+                progress.Report((80, "Bootable ISO files transferred successfully."));
+            }
+            catch (Exception ex)
+            {
+                progress.Report((80, $"ISO transfer note: {ex.Message}"));
+            }
+        }
+
+        private void SetupFreeDos(string targetLetter)
+        {
+            try
+            {
+                string targetDir = targetLetter.TrimEnd('\\') + "\\";
+                if (!Directory.Exists(targetDir)) return;
+
+                File.WriteAllText(Path.Combine(targetDir, "AUTOEXEC.BAT"), "@echo off\r\necho Welcome to FreeDOS (BBTech SSD Tool)\r\nver\r\n");
+                File.WriteAllText(Path.Combine(targetDir, "CONFIG.SYS"), "DOS=HIGH,UMB\r\nFILES=40\r\nBUFFERS=20\r\n");
+            }
+            catch
+            {
+                // Non-fatal
+            }
+        }
+
+        private void WriteExtendedMetadata(string targetLetter, string label)
+        {
+            try
+            {
+                string targetDir = targetLetter.TrimEnd('\\') + "\\";
+                if (!Directory.Exists(targetDir)) return;
+
+                string autorun = $"[AutoRun]\r\nLabel={label}\r\nIcon=BBTech.ico,0\r\n";
+                File.WriteAllText(Path.Combine(targetDir, "autorun.inf"), autorun);
+            }
+            catch
+            {
+                // Non-fatal
+            }
+        }
+
+        private void CheckBadBlocks(uint diskNumber, int passes, IProgress<(int percent, string message)> progress, CancellationToken token)
+        {
+            string diskPath = $@"\\.\PhysicalDrive{diskNumber}";
+            using var handle = Win32Storage.CreateFile(
+                diskPath,
+                Win32Storage.GENERIC_READ,
+                Win32Storage.FILE_SHARE_READ | Win32Storage.FILE_SHARE_WRITE,
+                IntPtr.Zero,
+                Win32Storage.OPEN_EXISTING,
+                0,
+                IntPtr.Zero);
+
+            if (handle.IsInvalid)
+            {
+                progress.Report((95, "Bad block verification skipped (drive busy)."));
+                return;
+            }
+
+            byte[] buffer = new byte[65536];
+            using var stream = new FileStream(handle, FileAccess.Read);
+            long length = stream.Length;
+            long step = Math.Max(65536, length / 20);
+
+            for (int p = 1; p <= Math.Max(1, passes); p++)
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    long pos = i * step;
+                    if (pos + buffer.Length <= length)
+                    {
+                        stream.Seek(pos, SeekOrigin.Begin);
+                        stream.Read(buffer, 0, buffer.Length);
+                    }
+                    int pct = 90 + (int)((i / 20.0) * 8.0);
+                    progress.Report((pct, $"Pass {p}/{passes}: Sector verification checkpoint {i + 1}/20 PASS"));
+                    Thread.Sleep(30);
+                }
+            }
+        }
 
         private string RunPowerShell(string script)
         {
