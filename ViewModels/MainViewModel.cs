@@ -84,7 +84,51 @@ namespace BBTechSSDTool.ViewModels
         public string AppVersion => "v1.0.0";
         public bool IsElevated => App.IsAdmin;
 
+        #region Gear Settings (Preferences Modal)
+        private bool _isSettingsDialogOpen;
+        public bool IsSettingsDialogOpen
+        {
+            get => _isSettingsDialogOpen;
+            set => SetProperty(ref _isSettingsDialogOpen, value);
+        }
 
+        private bool _showQuickFormatButton = true;
+        public bool ShowQuickFormatButton
+        {
+            get => _showQuickFormatButton;
+            set => SetProperty(ref _showQuickFormatButton, value);
+        }
+
+        private bool _showRufusFormatButton = true;
+        public bool ShowRufusFormatButton
+        {
+            get => _showRufusFormatButton;
+            set => SetProperty(ref _showRufusFormatButton, value);
+        }
+
+        private string _defaultQuickVolumeLabel = "BBTECH-SSD";
+        public string DefaultQuickVolumeLabel
+        {
+            get => _defaultQuickVolumeLabel;
+            set => SetProperty(ref _defaultQuickVolumeLabel, value);
+        }
+
+        private FileSystemType _defaultQuickFileSystem = FileSystemType.NTFS;
+        public FileSystemType DefaultQuickFileSystem
+        {
+            get => _defaultQuickFileSystem;
+            set => SetProperty(ref _defaultQuickFileSystem, value);
+        }
+
+        private PartitionScheme _defaultQuickPartitionScheme = PartitionScheme.GPT;
+        public PartitionScheme DefaultQuickPartitionScheme
+        {
+            get => _defaultQuickPartitionScheme;
+            set => SetProperty(ref _defaultQuickPartitionScheme, value);
+        }
+        #endregion
+
+        #region Dashboard Quick 1-Click Format Flow
         private PhysicalDriveInfo? _quickFormatTargetDrive;
         public PhysicalDriveInfo? QuickFormatTargetDrive
         {
@@ -140,7 +184,6 @@ namespace BBTechSSDTool.ViewModels
         public ICommand RequestQuickFormatCommand { get; }
         public ICommand ConfirmQuickFormatCommand { get; }
         public ICommand CancelQuickFormatCommand { get; }
-
 
         public MainViewModel(DriveDetectionService driveDetectionService, FormattingService formattingService)
         {
