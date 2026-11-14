@@ -14,6 +14,7 @@
     <Version>1.0.0</Version>
     <FileVersion>1.0.0.0</FileVersion>
     <Product>BBTech SSD Tool</Product>
+    <Description>Storage diagnostics, automated health monitoring, and Rufus formatting suite.</Description>
     <Company>BBTech</Company>
 
     <!-- 100% Self-Contained Portable Executable Configuration -->
