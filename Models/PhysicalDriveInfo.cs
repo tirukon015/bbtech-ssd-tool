@@ -4,6 +4,9 @@ using System.Collections.ObjectModel;
 
 namespace BBTechSSDTool.Models
 {
+    /// <summary>
+    /// Represents a detected physical storage device with health telemetry, partitioning, and SMART diagnostics.
+    /// </summary>
     public class PhysicalDriveInfo
     {
         public uint DiskNumber { get; set; }
