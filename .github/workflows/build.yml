@@ -1,0 +1,27 @@
+name: Build and Verify BBTech SSD Tool
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    name: Build & Package (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Setup .NET 8.0 SDK
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.0.x
+
+    - name: Restore Dependencies
+      run: dotnet restore BBTechSSDTool.csproj
+
+    - name: Build Application (Release)
+      run: dotnet build BBTechSSDTool.csproj --configuration Release --no-restore
